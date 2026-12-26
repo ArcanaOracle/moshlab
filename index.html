@@ -101,6 +101,12 @@ function radialSpeed(){
  const radius=Math.hypot(xPad*W,yPad*H)/Math.hypot(W,H)
  return (.2+1.8*radius)*Math.sqrt(centerMix())
 }
+const REST_DELAY=4000,REST_FADE=1800
+let quietSince,previousDraw=0
+function residue(ms){
+ const f=Math.max(0,Math.min(1,(ms-REST_DELAY)/REST_FADE))
+ return 1-f*f*(3-2*f)
+}
 let running=false,flowX,flowY,energy,gridWidth,gridB;let pad=true,latched=false,dragId=null,xPad=0,yPad=0,tap=null,startPoint=null,dirty=true
 const padButton=$('interactive'),dot=$('cursorDot'),readout=$('readout')
 c.classList.add('pad')
@@ -153,7 +159,7 @@ let d=a*3+t,g=s.createRadialGradient(x+r*.48*Math.cos(d),y-r*.51,0,x,y,r)
 ;['#ffffff','#ded9ff','#9072ff','#28126e','#0c062c','#ad61ff','#ffafec','#451afa'].forEach((color,i)=>g.addColorStop([0,.14,.31,.49,.67,.85,.94,1][i],color))
 s.fillStyle=g;s.beginPath();s.arc(x,y,r,0,7);s.fill()}
 }
-function draw(dt=.04){
+function draw(dt=.04,now=performance.now()){
  const target=centerMix()
  fade+= (target-fade)*(1-Math.exp(-dt/.065))
  if(Math.abs(target-fade)<.005)fade=target
@@ -174,10 +180,10 @@ if(hot){power=100;keep=98}
 let old=out;out=p.slice()
 const style=selected,still=source===img
 const melt=style===0||style===-1&&mode===0
-if(melt&&gridB!==B){
+const elapsed=now-previousDraw;previousDraw=now;if(gridB!==B){
  gridB=B;gridWidth=Math.ceil(W/B)
  const n=gridWidth*Math.ceil(H/B)
- flowX=new Float32Array(n);flowY=new Float32Array(n);energy=new Float32Array(n)
+ quietSince=new Float64Array(n).fill(now);flowX=new Float32Array(n);flowY=new Float32Array(n);energy=new Float32Array(n)
 }
 function reflect(i,n){
  if(i>=0&&i<n)return i
@@ -207,6 +213,10 @@ for(let h=-step;h<=step;h+=step)for(let w=-step;w<=step;w+=step){
 let score=cost(x,y,a+w,b+h)+Math.abs(a+w)+Math.abs(b+h)
 if(score<best){best=score;u=a+w;vv=b+h}
 }}}}
+const cell=y/B*gridWidth+x/B
+const changed=err>180||(err>108&&(u!==0||vv!==0))
+if(changed||hot||dragId!==null||still)quietSince[cell]=now
+const quiet=now-quietSince[cell]
 let motion=err>55,noise=Math.sin(Math.floor(x/B)*87+Math.floor(y/B)*134+Math.floor(fxTime*4)*11)
 let active=manual||hot||motion||still||style===1||style===4&&stripe
 let gain=power/100,scale=(hot?3:1)*gain*speed
@@ -246,6 +256,13 @@ if(melt){
  if(!active&&Math.abs(p[(y*W+x)*4]-old[(y*W+x)*4])<4)k*=.5
 }
 if(!melt&&!hot&&Math.random()<(1-gain)*.12)k=0
+// Keep the last distortion briefly, then recover each block independently.
+if(quiet>0 && (!active || quiet>450)){
+ dx=dy=shift=0
+ const remaining=residue(quiet)
+ k=remaining===0?0:remaining/residue(quiet-elapsed)
+ if(remaining===0)flowX[cell]=flowY[cell]=energy[cell]=0
+}
 for(let Y=y;Y<Math.min(H,y+B);Y++)for(let X=x;X<Math.min(W,x+B);X++){
 let i=(Y*W+X)*4,q=(reflect(Y-dy,H)*W+reflect(X-dx,W))*4
 out[i]=p[i+4*Math.min(shift,W-X-1)]*(1-k)+old[q]*k;out[i+1]=p[i+1]*(1-k)+old[q+1]*k;out[i+2]=p[i+2-4*Math.min(shift,X)]*(1-k)+old[q+2]*k
